@@ -41,6 +41,7 @@ The knowledge hub exposes tools via the Model Context Protocol (MCP):
 | `search_code` | Regex search at specific version |
 | `read_file` | Read file content at version |
 | `refresh_knowledge` | Hot refresh for containerized deployments |
+| `check_capability` | Verify feature support before testing (autonomous agents) |
 
 ### Start the server
 

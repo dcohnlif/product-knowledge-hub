@@ -13,6 +13,7 @@ Tools provided:
     - verify_backend: Find API routes and types
     - cross_reference: Link documentation concepts to implementation
     - refresh_knowledge: Hot refresh for containerized deployments
+    - check_capability: Verify feature support before testing (autonomous agents)
 
 Usage:
     # Start server (stdio mode for local sidecar)
@@ -39,6 +40,41 @@ from .bom import BOM
 # Project root for resolving paths
 PROJECT_ROOT = Path(__file__).parent.parent
 REPOS_DIR = PROJECT_ROOT / "repos"
+
+# Feature heuristics for capability checking
+# Maps abstract features to concrete code evidence (patterns to search for)
+FEATURE_HEURISTICS: dict[str, dict[str, str]] = {
+    "kserve_raw": {
+        "repo": "kserve",
+        "pattern": "RawDeployment",
+        "description": "Support for Raw Deployment mode in KServe",
+    },
+    "model_mesh": {
+        "repo": "odh-dashboard",
+        "pattern": "ModelMesh",
+        "description": "UI support for ModelMesh serving",
+    },
+    "pipelines_v2": {
+        "repo": "data-science-pipelines-operator",
+        "pattern": "v2beta1",
+        "description": "Data Science Pipelines V2 API",
+    },
+    "trustyai": {
+        "repo": "odh-dashboard",
+        "pattern": "TrustyAI|trustyai",
+        "description": "TrustyAI model explainability integration",
+    },
+    "distributed_workloads": {
+        "repo": "odh-dashboard",
+        "pattern": "DistributedWorkload|distributed-workload",
+        "description": "Distributed workload management (Kueue/Ray)",
+    },
+    "model_registry": {
+        "repo": "odh-dashboard",
+        "pattern": "ModelRegistry|model-registry",
+        "description": "Model Registry UI integration",
+    },
+}
 
 # Initialize server and core components
 server = Server("rhoai-knowledge-hub")
@@ -237,6 +273,30 @@ async def list_tools() -> list[Tool]:
                 "properties": {},
             },
         ),
+        Tool(
+            name="check_capability",
+            description=(
+                "Verifies if a feature is supported in target RHOAI version by checking "
+                "for code artifacts. Use this BEFORE testing a feature to avoid false failures."
+            ),
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "feature_name": {
+                        "type": "string",
+                        "description": (
+                            "Feature to check. Available: "
+                            + ", ".join(FEATURE_HEURISTICS.keys())
+                        ),
+                    },
+                    "version": {
+                        "type": "string",
+                        "description": "RHOAI version to check against",
+                    },
+                },
+                "required": ["feature_name", "version"],
+            },
+        ),
     ]
 
 
@@ -258,6 +318,8 @@ async def call_tool(name: str, arguments: dict) -> list[TextContent]:
             return await handle_cross_reference(arguments)
         elif name == "refresh_knowledge":
             return await handle_refresh_knowledge()
+        elif name == "check_capability":
+            return await handle_check_capability(arguments)
         else:
             return [TextContent(type="text", text=f"Unknown tool: {name}")]
     except Exception as e:
@@ -583,6 +645,81 @@ async def handle_refresh_knowledge() -> list[TextContent]:
         "versions_available": len(bom.list_versions()),
         "latest_version": bom.list_versions()[-1] if bom.list_versions() else None,
     }
+    return [TextContent(type="text", text=json.dumps(result, indent=2))]
+
+
+async def handle_check_capability(args: dict) -> list[TextContent]:
+    """Handle check_capability tool.
+
+    Verifies if a feature is supported in the target RHOAI version by
+    searching for code artifacts. This prevents false test failures when
+    testing features that don't exist in older versions.
+    """
+    feature_name = args["feature_name"]
+    version = args["version"]
+
+    # Check if feature is known
+    if feature_name not in FEATURE_HEURISTICS:
+        available = list(FEATURE_HEURISTICS.keys())
+        result = {
+            "supported": False,
+            "error": f"Unknown feature '{feature_name}'",
+            "available_features": available,
+        }
+        return [TextContent(type="text", text=json.dumps(result, indent=2))]
+
+    rule = FEATURE_HEURISTICS[feature_name]
+    repo = rule["repo"]
+    pattern = rule["pattern"]
+    description = rule["description"]
+
+    # Resolve version to component tag
+    tag = bom.get_component_tag(version, repo)
+    if not tag:
+        result = {
+            "supported": False,
+            "feature": feature_name,
+            "version": version,
+            "reason": f"Component {repo} not found in version {version}",
+        }
+        return [TextContent(type="text", text=json.dumps(result, indent=2))]
+
+    # Search for code evidence
+    try:
+        lens = get_lens(repo)
+        matches = lens.search(tag, pattern, ".")
+    except (ValueError, GitLensError) as e:
+        result = {
+            "supported": False,
+            "feature": feature_name,
+            "version": version,
+            "error": str(e),
+        }
+        return [TextContent(type="text", text=json.dumps(result, indent=2))]
+
+    is_supported = len(matches) > 0
+
+    result = {
+        "supported": is_supported,
+        "feature": feature_name,
+        "version": version,
+        "description": description,
+        "repo": repo,
+        "tag": tag,
+        "evidence": (
+            f"Found {len(matches)} occurrences of '{pattern}' in {repo}@{tag}"
+            if is_supported
+            else f"Pattern '{pattern}' not found in {repo}@{tag}"
+        ),
+    }
+
+    # Include sample matches if supported
+    if is_supported and matches:
+        result["sample_locations"] = [
+            {"file": m.file, "line": m.line}
+            for m in matches[:3]
+        ]
+
     return [TextContent(type="text", text=json.dumps(result, indent=2))]
 
 

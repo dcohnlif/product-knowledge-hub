@@ -113,6 +113,7 @@ The system exposes the following tools to the AI Agent:
 | `read_file` | `file_path: str`<br>`version: str`<br>`repo: str`<br>`start_line: int`<br>`end_line: int` | `FileContent` | Reads file content at specific version, optionally line range |
 | `cross_reference` | `concept: str`<br>`version: str` | `ContextJSON` | Searches both docs and code to explain how a feature is implemented |
 | `refresh_knowledge` | — | `StatusJSON` | Triggers `git fetch` and BOM regeneration for hot refresh in containerized deployments |
+| `check_capability` | `feature_name: str`<br>`version: str` | `CapabilityJSON` | Verifies if a feature is supported in target version by checking for code artifacts (autonomous agents) |
 
 ## 5. Deployment Topologies
 
