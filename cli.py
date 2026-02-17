@@ -1,18 +1,22 @@
 #!/usr/bin/env python3
-"""RHOAI Knowledge Hub CLI.
+"""Product Knowledge Hub CLI.
 
 Management commands for the knowledge hub:
 - setup: Clone repositories and generate version matrix
 - update: Fetch latest from all repositories
-- versions: List available RHOAI versions
+- versions: List available product versions
 - search: Quick code search for testing
 - serve: Start the MCP server
+- config: Show current configuration
 
 Usage:
     uv run cli.py setup
     uv run cli.py versions
-    uv run cli.py search 2.16 "data-testid" --repo odh-dashboard
+    uv run cli.py search v1.0.0 "data-testid" --repo my-frontend
     uv run cli.py serve
+
+Environment:
+    PRODUCT_CONFIG_PATH: Optional path to product.yaml
 """
 
 import subprocess
@@ -24,9 +28,18 @@ import click
 PROJECT_ROOT = Path(__file__).parent
 
 
+def _get_product_name() -> str:
+    """Get the product name from configuration."""
+    try:
+        from src.config import get_config
+        return get_config().name
+    except Exception:
+        return "Product"
+
+
 @click.group()
 def cli():
-    """RHOAI Knowledge Hub management commands."""
+    """Product Knowledge Hub management commands."""
     pass
 
 
@@ -35,9 +48,10 @@ def setup():
     """Clone all repositories and generate version matrix.
 
     This is the first command to run after cloning the project.
-    It clones all RHOAI repositories and generates the BOM.
+    It clones all product repositories and generates the BOM.
     """
-    click.echo("Setting up RHOAI Knowledge Hub...\n")
+    product_name = _get_product_name()
+    click.echo(f"Setting up {product_name} Knowledge Hub...\n")
 
     # Clone/fetch repositories
     click.echo("Step 1: Setting up repositories...")
@@ -71,7 +85,7 @@ def setup():
 def update():
     """Fetch latest from all repositories.
 
-    Run this periodically to get new RHOAI versions and tags.
+    Run this periodically to get new product versions and tags.
     """
     repos_dir = PROJECT_ROOT / "repos"
 
@@ -93,7 +107,7 @@ def update():
 
 @cli.command()
 def versions():
-    """List available RHOAI versions.
+    """List available product versions.
 
     Shows all versions in the version matrix with their component tags.
     """
@@ -110,7 +124,8 @@ def versions():
         click.echo("No versions found in matrix.", err=True)
         return
 
-    click.echo(f"Available RHOAI versions ({len(matrix)} total):\n")
+    product_name = _get_product_name()
+    click.echo(f"Available {product_name} versions ({len(matrix)} total):\n")
 
     # Sort versions
     def version_key(v):
@@ -129,13 +144,13 @@ def versions():
 @cli.command()
 @click.argument("version")
 @click.argument("pattern")
-@click.option("--repo", default="odh-dashboard", help="Repository to search")
+@click.option("--repo", help="Repository to search (uses first available if not specified)")
 @click.option("--path", default=".", help="Path filter within repo")
 @click.option("-i", "--ignore-case", is_flag=True, help="Case insensitive search")
-def search(version: str, pattern: str, repo: str, path: str, ignore_case: bool):
+def search(version: str, pattern: str, repo: str | None, path: str, ignore_case: bool):
     """Quick search for testing.
 
-    Example: uv run cli.py search 2.16 "data-testid" --repo odh-dashboard
+    Example: uv run cli.py search v1.0.0 "data-testid" --repo my-frontend
     """
     from src.git_lens import GitLens, GitLensError
     from src.bom import BOM
@@ -145,6 +160,15 @@ def search(version: str, pattern: str, repo: str, path: str, ignore_case: bool):
     if not bom.is_loaded():
         click.echo("Version matrix not loaded. Run 'setup' first.", err=True)
         return
+
+    # If no repo specified, use first available
+    if not repo:
+        components = bom.list_components()
+        if components:
+            repo = components[0]
+        else:
+            click.echo("No repositories found. Run 'setup' first.", err=True)
+            return
 
     tag = bom.get_component_tag(version, repo)
     if not tag:
@@ -173,21 +197,31 @@ def search(version: str, pattern: str, repo: str, path: str, ignore_case: bool):
         click.echo(f"\n... and {len(matches) - 30} more matches")
 
 
-@cli.command()
+@cli.command("read")
 @click.argument("version")
 @click.argument("file_path")
-@click.option("--repo", default="odh-dashboard", help="Repository name")
+@click.option("--repo", help="Repository name (uses first available if not specified)")
 @click.option("--start", type=int, help="Start line (1-based)")
 @click.option("--end", type=int, help="End line (1-based)")
-def read(version: str, file_path: str, repo: str, start: int, end: int):
+def read_file(version: str, file_path: str, repo: str | None, start: int, end: int):
     """Read a file at a specific version.
 
-    Example: uv run cli.py read 2.16 frontend/src/App.tsx --repo odh-dashboard
+    Example: uv run cli.py read v1.0.0 src/App.tsx --repo my-frontend
     """
     from src.git_lens import GitLens, GitLensError
     from src.bom import BOM
 
     bom = BOM()
+
+    # If no repo specified, use first available
+    if not repo:
+        components = bom.list_components()
+        if components:
+            repo = components[0]
+        else:
+            click.echo("No repositories found. Run 'setup' first.", err=True)
+            return
+
     tag = bom.get_component_tag(version, repo)
 
     if not tag:
@@ -212,7 +246,8 @@ def serve():
 
     This starts the server in stdio mode for local sidecar deployment.
     """
-    click.echo("Starting RHOAI Knowledge Hub MCP server...")
+    product_name = _get_product_name()
+    click.echo(f"Starting {product_name} Knowledge Hub MCP server...")
     subprocess.run(
         ["python3", "-m", "src.mcp_server"],
         cwd=PROJECT_ROOT,
@@ -223,11 +258,24 @@ def serve():
 def status():
     """Show knowledge hub status.
 
-    Displays information about loaded versions and repository state.
+    Displays information about loaded versions, repository state, and configuration.
     """
     from src.bom import BOM
 
-    click.echo("RHOAI Knowledge Hub Status\n")
+    product_name = _get_product_name()
+    click.echo(f"{product_name} Knowledge Hub Status\n")
+
+    # Show configuration
+    try:
+        from src.config import get_config
+        config = get_config()
+        click.echo(f"Product: {config.name}")
+        click.echo(f"Description: {config.description}")
+        click.echo(f"Configured repos: {', '.join(config.list_repos())}")
+    except Exception as e:
+        click.echo(f"Configuration: Error loading ({e})")
+
+    click.echo()
 
     # Check repos
     repos_dir = PROJECT_ROOT / "repos"
@@ -260,6 +308,70 @@ def status():
         click.echo("MCP config: Present")
     else:
         click.echo("MCP config: Not configured")
+
+
+@cli.command()
+def config():
+    """Show current product configuration.
+
+    Displays the loaded product.yaml configuration.
+    """
+    try:
+        from src.config import get_config
+        config = get_config()
+
+        click.echo("Product Configuration")
+        click.echo("=" * 40)
+        click.echo(f"Name: {config.name}")
+        click.echo(f"Description: {config.description}")
+        click.echo()
+
+        click.echo("Repositories:")
+        for name, repo in config.repositories.items():
+            operator_mark = " (primary operator)" if repo.is_primary_operator else ""
+            click.echo(f"  {name}{operator_mark}")
+            click.echo(f"    URL: {repo.url}")
+            if repo.aliases:
+                click.echo(f"    Aliases: {', '.join(repo.aliases)}")
+
+        click.echo()
+        click.echo("Feature Heuristics:")
+        for name, heuristic in config.feature_heuristics.items():
+            click.echo(f"  {name}: {heuristic.description}")
+
+        click.echo()
+        click.echo("Version Config:")
+        click.echo(f"  Tag prefixes: {config.version_config.tag_prefixes}")
+        click.echo(f"  Components: {config.version_config.components}")
+
+    except Exception as e:
+        click.echo(f"Error loading configuration: {e}", err=True)
+
+
+@cli.command()
+@click.argument("config_path", type=click.Path(exists=True))
+def validate(config_path: str):
+    """Validate a product.yaml configuration file.
+
+    Example: uv run cli.py validate /path/to/product.yaml
+    """
+    from src.config import load_config, ConfigError
+
+    try:
+        config = load_config(config_path)
+        click.echo(f"Configuration valid: {config.name}")
+        click.echo(f"  Repositories: {len(config.repositories)}")
+        click.echo(f"  Feature heuristics: {len(config.feature_heuristics)}")
+
+        # Check for primary operator
+        primary = config.get_primary_operator()
+        if primary:
+            click.echo(f"  Primary operator: {primary.name}")
+        else:
+            click.echo("  Warning: No primary operator defined (is_primary_operator: true)")
+
+    except ConfigError as e:
+        click.echo(f"Configuration invalid: {e}", err=True)
 
 
 if __name__ == "__main__":

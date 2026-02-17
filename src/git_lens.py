@@ -5,9 +5,9 @@ files from any git tag/branch without performing a checkout. This is the
 core innovation of the Knowledge Hub - treating .git as a queryable database.
 
 Example:
-    >>> lens = GitLens("/path/to/odh-dashboard")
-    >>> matches = lens.search("v2.15.0", "data-testid", "frontend/src/")
-    >>> content = lens.read_file("v2.15.0", "frontend/src/App.tsx")
+    >>> lens = GitLens("/path/to/my-repo")
+    >>> matches = lens.search("v1.0.0", "data-testid", "src/")
+    >>> content = lens.read_file("v1.0.0", "src/App.tsx")
 """
 
 import re

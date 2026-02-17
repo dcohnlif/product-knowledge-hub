@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
-"""RHOAI Knowledge Hub MCP Server.
+"""Product Knowledge Hub MCP Server.
 
 This module implements the Model Context Protocol (MCP) server that exposes
 version-aware code intelligence tools to AI agents. It uses GitLens for
 zero-checkout git operations and BOM for version resolution.
 
+The server behavior is configured via product.yaml, making it work with
+any product's repositories.
+
 Tools provided:
-    - list_versions: List available RHOAI versions
+    - list_versions: List available product versions
     - search_code: Regex search across repository at specific version
     - read_file: Read file content at specific version
     - locate_ui_element: Find UI selectors for Playwright tests
@@ -21,6 +24,9 @@ Usage:
 
     # Or via CLI
     uv run cli.py serve
+
+Environment:
+    PRODUCT_CONFIG_PATH: Optional path to product.yaml
 """
 
 import asyncio
@@ -36,48 +42,14 @@ from mcp.types import TextContent, Tool
 
 from .git_lens import GitLens, GitLensError
 from .bom import BOM
+from .config import load_config, get_config, ConfigError
 
 # Project root for resolving paths
 PROJECT_ROOT = Path(__file__).parent.parent
 REPOS_DIR = PROJECT_ROOT / "repos"
 
-# Feature heuristics for capability checking
-# Maps abstract features to concrete code evidence (patterns to search for)
-FEATURE_HEURISTICS: dict[str, dict[str, str]] = {
-    "kserve_raw": {
-        "repo": "kserve",
-        "pattern": "RawDeployment",
-        "description": "Support for Raw Deployment mode in KServe",
-    },
-    "model_mesh": {
-        "repo": "odh-dashboard",
-        "pattern": "ModelMesh",
-        "description": "UI support for ModelMesh serving",
-    },
-    "pipelines_v2": {
-        "repo": "data-science-pipelines-operator",
-        "pattern": "v2beta1",
-        "description": "Data Science Pipelines V2 API",
-    },
-    "trustyai": {
-        "repo": "odh-dashboard",
-        "pattern": "TrustyAI|trustyai",
-        "description": "TrustyAI model explainability integration",
-    },
-    "distributed_workloads": {
-        "repo": "odh-dashboard",
-        "pattern": "DistributedWorkload|distributed-workload",
-        "description": "Distributed workload management (Kueue/Ray)",
-    },
-    "model_registry": {
-        "repo": "odh-dashboard",
-        "pattern": "ModelRegistry|model-registry",
-        "description": "Model Registry UI integration",
-    },
-}
-
-# Initialize server and core components
-server = Server("rhoai-knowledge-hub")
+# Initialize server
+server = Server("product-knowledge-hub")
 bom = BOM()
 
 # Repository lenses (lazy initialization)
@@ -88,7 +60,7 @@ def get_lens(repo_name: str) -> GitLens:
     """Get or create GitLens for a repository.
 
     Args:
-        repo_name: Repository name (e.g., "odh-dashboard").
+        repo_name: Repository name (e.g., "my-frontend").
 
     Returns:
         GitLens instance for the repository.
@@ -99,7 +71,7 @@ def get_lens(repo_name: str) -> GitLens:
     if repo_name not in _lenses:
         repo_path = REPOS_DIR / repo_name
         if not repo_path.exists():
-            raise ValueError(f"Repository not found: {repo_name}. Run setup_repos.py first.")
+            raise ValueError(f"Repository not found: {repo_name}. Run setup first.")
         _lenses[repo_name] = GitLens(repo_path)
     return _lenses[repo_name]
 
@@ -111,13 +83,51 @@ def available_repos() -> list[str]:
     return [d.name for d in REPOS_DIR.iterdir() if d.is_dir() and (d / ".git").exists()]
 
 
+def _get_feature_heuristics() -> dict[str, dict[str, str]]:
+    """Get feature heuristics from configuration."""
+    try:
+        config = get_config()
+        return {
+            name: {
+                "repo": h.repo,
+                "pattern": h.pattern,
+                "description": h.description,
+            }
+            for name, h in config.feature_heuristics.items()
+        }
+    except ConfigError:
+        return {}
+
+
+def _get_repo_list() -> list[str]:
+    """Get list of configured repositories."""
+    try:
+        config = get_config()
+        return config.list_repos()
+    except ConfigError:
+        return available_repos()
+
+
+def _get_product_name() -> str:
+    """Get the product name from configuration."""
+    try:
+        config = get_config()
+        return config.name
+    except ConfigError:
+        return "Product"
+
+
 @server.list_tools()
 async def list_tools() -> list[Tool]:
     """List all available MCP tools."""
+    product_name = _get_product_name()
+    repos = _get_repo_list()
+    feature_heuristics = _get_feature_heuristics()
+
     return [
         Tool(
             name="list_versions",
-            description="List all available RHOAI versions in the knowledge base.",
+            description=f"List all available {product_name} versions in the knowledge base.",
             inputSchema={
                 "type": "object",
                 "properties": {},
@@ -126,7 +136,7 @@ async def list_tools() -> list[Tool]:
         Tool(
             name="search_code",
             description=(
-                "Search RHOAI code using regex. Searches git history directly - "
+                f"Search {product_name} code using regex. Searches git history directly - "
                 "no checkout needed. Returns matching file locations and content."
             ),
             inputSchema={
@@ -138,17 +148,11 @@ async def list_tools() -> list[Tool]:
                     },
                     "version": {
                         "type": "string",
-                        "description": "RHOAI version (e.g., '2.16', 'v2.16.0', 'latest')",
+                        "description": f"{product_name} version (e.g., '2.16', 'v2.16.0', 'latest')",
                     },
                     "repo": {
                         "type": "string",
-                        "enum": [
-                            "odh-dashboard",
-                            "opendatahub-operator",
-                            "kserve",
-                            "data-science-pipelines-operator",
-                            "opendatahub-tests",
-                        ],
+                        "enum": repos if repos else None,
                         "description": "Repository to search",
                     },
                     "path": {
@@ -162,7 +166,7 @@ async def list_tools() -> list[Tool]:
         Tool(
             name="read_file",
             description=(
-                "Read a file from RHOAI repos at a specific version. "
+                f"Read a file from {product_name} repos at a specific version. "
                 "No checkout needed. Supports optional line range."
             ),
             inputSchema={
@@ -174,7 +178,7 @@ async def list_tools() -> list[Tool]:
                     },
                     "version": {
                         "type": "string",
-                        "description": "RHOAI version",
+                        "description": f"{product_name} version",
                     },
                     "repo": {
                         "type": "string",
@@ -196,7 +200,7 @@ async def list_tools() -> list[Tool]:
             name="locate_ui_element",
             description=(
                 "Find UI selectors (data-testid, aria-label, id) for Playwright tests. "
-                "Searches the dashboard frontend source code at the specified version."
+                "Searches the frontend source code at the specified version."
             ),
             inputSchema={
                 "type": "object",
@@ -207,7 +211,7 @@ async def list_tools() -> list[Tool]:
                     },
                     "version": {
                         "type": "string",
-                        "description": "RHOAI version",
+                        "description": f"{product_name} version",
                     },
                     "component": {
                         "type": "string",
@@ -224,7 +228,7 @@ async def list_tools() -> list[Tool]:
             name="verify_backend",
             description=(
                 "Find backend API routes and types for a feature. "
-                "Searches both dashboard backend (TypeScript) and Go operators."
+                "Searches backend code for routes and type definitions."
             ),
             inputSchema={
                 "type": "object",
@@ -235,7 +239,7 @@ async def list_tools() -> list[Tool]:
                     },
                     "version": {
                         "type": "string",
-                        "description": "RHOAI version",
+                        "description": f"{product_name} version",
                     },
                 },
                 "required": ["feature", "version"],
@@ -256,7 +260,7 @@ async def list_tools() -> list[Tool]:
                     },
                     "version": {
                         "type": "string",
-                        "description": "RHOAI version",
+                        "description": f"{product_name} version",
                     },
                 },
                 "required": ["concept", "version"],
@@ -265,7 +269,7 @@ async def list_tools() -> list[Tool]:
         Tool(
             name="refresh_knowledge",
             description=(
-                "Triggers a git fetch to discover new RHOAI versions. "
+                f"Triggers a git fetch to discover new {product_name} versions. "
                 "Use this in containerized deployments to update without restart."
             ),
             inputSchema={
@@ -276,7 +280,7 @@ async def list_tools() -> list[Tool]:
         Tool(
             name="check_capability",
             description=(
-                "Verifies if a feature is supported in target RHOAI version by checking "
+                f"Verifies if a feature is supported in target {product_name} version by checking "
                 "for code artifacts. Use this BEFORE testing a feature to avoid false failures."
             ),
             inputSchema={
@@ -286,12 +290,12 @@ async def list_tools() -> list[Tool]:
                         "type": "string",
                         "description": (
                             "Feature to check. Available: "
-                            + ", ".join(FEATURE_HEURISTICS.keys())
+                            + ", ".join(feature_heuristics.keys()) if feature_heuristics else "None configured"
                         ),
                     },
                     "version": {
                         "type": "string",
-                        "description": "RHOAI version to check against",
+                        "description": f"{product_name} version to check against",
                     },
                 },
                 "required": ["feature_name", "version"],
@@ -336,6 +340,7 @@ async def handle_list_versions() -> list[TextContent]:
 
     versions = bom.list_versions()
     result = {
+        "product": _get_product_name(),
         "total_versions": len(versions),
         "versions": versions,
         "latest": versions[-1] if versions else None,
@@ -408,51 +413,59 @@ async def handle_read_file(args: dict) -> list[TextContent]:
 async def handle_locate_ui_element(args: dict) -> list[TextContent]:
     """Handle locate_ui_element tool.
 
-    Searches the dashboard frontend for UI selectors matching the label.
+    Searches the configured UI repository for UI selectors matching the label.
     """
     version = args["version"]
     label = args["label"]
     component = args.get("component", "")
 
-    # Always search dashboard for UI elements
-    tag = bom.get_component_tag(version, "odh-dashboard")
+    # Get UI search configuration
+    try:
+        config = get_config()
+        ui_config = config.ui_search
+        ui_repo = ui_config.default_repo
+        base_search_paths = ui_config.search_paths or ["frontend/src"]
+        selector_patterns = ui_config.selector_patterns or ['data-testid[="{].*', 'aria-label[="{].*']
+    except ConfigError:
+        ui_repo = available_repos()[0] if available_repos() else None
+        base_search_paths = ["frontend/src"]
+        selector_patterns = ['data-testid[="{].*', 'aria-label[="{].*']
+
+    if not ui_repo:
+        return [TextContent(type="text", text="No UI repository configured")]
+
+    tag = bom.get_component_tag(version, ui_repo)
     if not tag:
         return [TextContent(type="text", text=f"Unknown version: {version}")]
 
     try:
-        lens = get_lens("odh-dashboard")
+        lens = get_lens(ui_repo)
     except ValueError as e:
         return [TextContent(type="text", text=str(e))]
 
     # Extract keywords from label
     keywords = re.findall(r"\w+", label.lower())
 
-    # Build search path
+    # Build search paths
     if component:
-        # Narrow search to component-specific directories
         search_paths = [
-            f"frontend/src/pages/{component}",
-            f"frontend/src/components/{component}",
-            f"frontend/src/**/*{component}*",
-        ]
+            f"{base}/{component}" for base in base_search_paths
+        ] + [f"{base}/**/*{component}*" for base in base_search_paths]
     else:
-        search_paths = ["frontend/src"]
+        search_paths = base_search_paths
 
     all_matches = []
 
-    # Search for data-testid attributes
+    # Search for selectors
     for keyword in keywords[:3]:  # Limit to avoid too many searches
         for path in search_paths:
-            try:
-                # Search for data-testid
-                matches = lens.search(tag, f'data-testid[="{{].*{keyword}', path, ignore_case=True)
-                all_matches.extend(matches)
-
-                # Search for aria-label
-                matches = lens.search(tag, f'aria-label[="{{].*{keyword}', path, ignore_case=True)
-                all_matches.extend(matches)
-            except GitLensError:
-                continue
+            for pattern_template in selector_patterns:
+                try:
+                    pattern = pattern_template.replace(".*", f".*{keyword}")
+                    matches = lens.search(tag, pattern, path, ignore_case=True)
+                    all_matches.extend(matches)
+                except GitLensError:
+                    continue
 
     # Deduplicate by file:line
     seen = set()
@@ -461,7 +474,6 @@ async def handle_locate_ui_element(args: dict) -> list[TextContent]:
         key = (m.file, m.line)
         if key not in seen:
             seen.add(key)
-            # Analyze if selector is static or dynamic
             selector_info = lens.analyze_selector(m.content)
             unique_matches.append({
                 "file": m.file,
@@ -477,7 +489,7 @@ async def handle_locate_ui_element(args: dict) -> list[TextContent]:
         "component": component or "all",
         "tag": tag,
         "selectors_found": len(unique_matches),
-        "matches": unique_matches[:20],  # Limit results
+        "matches": unique_matches[:20],
     }
     return [TextContent(type="text", text=json.dumps(result, indent=2))]
 
@@ -485,7 +497,7 @@ async def handle_locate_ui_element(args: dict) -> list[TextContent]:
 async def handle_verify_backend(args: dict) -> list[TextContent]:
     """Handle verify_backend tool.
 
-    Searches for API routes and types across dashboard backend and Go operators.
+    Searches for API routes and types using configuration.
     """
     version = args["version"]
     feature = args["feature"]
@@ -493,58 +505,58 @@ async def handle_verify_backend(args: dict) -> list[TextContent]:
     keywords = re.findall(r"\w+", feature.lower())
     results: dict[str, Any] = {"feature": feature, "version": version, "routes": [], "types": []}
 
-    # Search dashboard backend
-    dashboard_tag = bom.get_component_tag(version, "odh-dashboard")
-    if dashboard_tag:
+    # Get backend search configuration
+    try:
+        config = get_config()
+        backend_config = config.backend_search
+        route_patterns = backend_config.route_patterns
+        type_patterns = backend_config.type_patterns
+        search_paths = backend_config.search_paths
+    except ConfigError:
+        route_patterns = {"typescript": r"(app|router)\.(get|post|put|delete|patch)"}
+        type_patterns = {"typescript": r"(interface|type)\s+\w*", "go": r"type\s+\w+\s+struct"}
+        search_paths = {}
+
+    # Search each configured repository
+    for repo_name in _get_repo_list():
+        tag = bom.get_component_tag(version, repo_name)
+        if not tag:
+            continue
+
         try:
-            lens = get_lens("odh-dashboard")
+            lens = get_lens(repo_name)
+        except ValueError:
+            continue
 
-            # Find Express routes
-            for kw in keywords[:2]:
-                routes = lens.search(
-                    dashboard_tag,
-                    rf"(app|router)\.(get|post|put|delete|patch).*{kw}",
-                    "backend/src",
-                    ignore_case=True,
-                )
-                results["routes"].extend([
-                    {"file": r.file, "line": r.line, "content": r.content}
-                    for r in routes
-                ])
+        repo_paths = search_paths.get(repo_name, {})
 
-            # Find TypeScript types/interfaces
+        # Search for routes
+        route_path = repo_paths.get("routes", ".")
+        for lang, pattern_template in route_patterns.items():
             for kw in keywords[:2]:
-                types = lens.search(
-                    dashboard_tag,
-                    rf"(interface|type)\s+\w*{kw}",
-                    "frontend/src",
-                    ignore_case=True,
-                )
-                results["types"].extend([
-                    {"file": t.file, "line": t.line, "content": t.content}
-                    for t in types
-                ])
-        except (ValueError, GitLensError):
-            pass
+                try:
+                    pattern = rf"{pattern_template}.*{kw}"
+                    routes = lens.search(tag, pattern, route_path, ignore_case=True)
+                    results["routes"].extend([
+                        {"file": r.file, "line": r.line, "content": r.content, "repo": repo_name}
+                        for r in routes
+                    ])
+                except GitLensError:
+                    pass
 
-    # Search operator for Go types
-    operator_tag = bom.get_component_tag(version, "opendatahub-operator")
-    if operator_tag:
-        try:
-            lens = get_lens("opendatahub-operator")
+        # Search for types
+        type_path = repo_paths.get("types", ".")
+        for lang, pattern_template in type_patterns.items():
             for kw in keywords[:2]:
-                types = lens.search(
-                    operator_tag,
-                    rf"type\s+\w*{kw}\w*\s+struct",
-                    ".",
-                    ignore_case=True,
-                )
-                results["types"].extend([
-                    {"file": t.file, "line": t.line, "content": t.content, "language": "go"}
-                    for t in types
-                ])
-        except (ValueError, GitLensError):
-            pass
+                try:
+                    pattern = rf"{pattern_template}.*{kw}"
+                    types = lens.search(tag, pattern, type_path, ignore_case=True)
+                    results["types"].extend([
+                        {"file": t.file, "line": t.line, "content": t.content, "repo": repo_name, "language": lang}
+                        for t in types
+                    ])
+                except GitLensError:
+                    pass
 
     return [TextContent(type="text", text=json.dumps(results, indent=2))]
 
@@ -565,33 +577,39 @@ async def handle_cross_reference(args: dict) -> list[TextContent]:
         "implementation": [],
     }
 
-    # Search for documentation (markdown, comments)
-    for repo in ["odh-dashboard", "opendatahub-operator"]:
-        tag = bom.get_component_tag(version, repo)
+    # Search all repositories
+    for repo_name in _get_repo_list():
+        tag = bom.get_component_tag(version, repo_name)
         if not tag:
             continue
 
         try:
-            lens = get_lens(repo)
+            lens = get_lens(repo_name)
+        except ValueError:
+            continue
 
-            # Search markdown docs
-            for kw in keywords[:2]:
+        # Search markdown docs
+        for kw in keywords[:2]:
+            try:
                 docs = lens.search(tag, kw, "docs", ignore_case=True)
                 docs.extend(lens.search(tag, kw, "README", ignore_case=True))
                 results["documentation"].extend([
-                    {"file": d.file, "line": d.line, "content": d.content[:100], "repo": repo}
+                    {"file": d.file, "line": d.line, "content": d.content[:100], "repo": repo_name}
                     for d in docs[:5]
                 ])
+            except GitLensError:
+                pass
 
-            # Search implementation
-            for kw in keywords[:2]:
+        # Search implementation
+        for kw in keywords[:2]:
+            try:
                 impl = lens.search(tag, rf"(func|function|class|def)\s+\w*{kw}", ".", ignore_case=True)
                 results["implementation"].extend([
-                    {"file": i.file, "line": i.line, "content": i.content, "repo": repo}
+                    {"file": i.file, "line": i.line, "content": i.content, "repo": repo_name}
                     for i in impl[:10]
                 ])
-        except (ValueError, GitLensError):
-            continue
+            except GitLensError:
+                pass
 
     return [TextContent(type="text", text=json.dumps(results, indent=2))]
 
@@ -612,7 +630,7 @@ async def handle_refresh_knowledge() -> list[TextContent]:
             cwd=PROJECT_ROOT,
             check=True,
             capture_output=True,
-            timeout=300,  # 5 minute timeout
+            timeout=300,
         )
     except subprocess.CalledProcessError as e:
         return [TextContent(type="text", text=f"Error fetching repos: {e.stderr}")]
@@ -641,6 +659,7 @@ async def handle_refresh_knowledge() -> list[TextContent]:
 
     result = {
         "status": "success",
+        "product": _get_product_name(),
         "message": "Knowledge base updated successfully",
         "versions_available": len(bom.list_versions()),
         "latest_version": bom.list_versions()[-1] if bom.list_versions() else None,
@@ -651,16 +670,18 @@ async def handle_refresh_knowledge() -> list[TextContent]:
 async def handle_check_capability(args: dict) -> list[TextContent]:
     """Handle check_capability tool.
 
-    Verifies if a feature is supported in the target RHOAI version by
+    Verifies if a feature is supported in the target version by
     searching for code artifacts. This prevents false test failures when
     testing features that don't exist in older versions.
     """
     feature_name = args["feature_name"]
     version = args["version"]
 
+    feature_heuristics = _get_feature_heuristics()
+
     # Check if feature is known
-    if feature_name not in FEATURE_HEURISTICS:
-        available = list(FEATURE_HEURISTICS.keys())
+    if feature_name not in feature_heuristics:
+        available = list(feature_heuristics.keys())
         result = {
             "supported": False,
             "error": f"Unknown feature '{feature_name}'",
@@ -668,7 +689,7 @@ async def handle_check_capability(args: dict) -> list[TextContent]:
         }
         return [TextContent(type="text", text=json.dumps(result, indent=2))]
 
-    rule = FEATURE_HEURISTICS[feature_name]
+    rule = feature_heuristics[feature_name]
     repo = rule["repo"]
     pattern = rule["pattern"]
     description = rule["description"]

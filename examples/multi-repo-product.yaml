@@ -1,0 +1,187 @@
+# Example: Multi-Repository Product Configuration
+# ================================================
+# This is an example configuration demonstrating a product with multiple
+# repositories including frontend, backend, operator, and test repos.
+#
+# Usage:
+#   cp examples/multi-repo-product.yaml product.yaml
+#   # Or set environment variable:
+#   export PRODUCT_CONFIG_PATH=examples/multi-repo-product.yaml
+
+name: "MyProduct"
+description: "Example multi-repo product configuration"
+
+# =============================================================================
+# REPOSITORIES
+# =============================================================================
+# Define the repositories that make up your product.
+# One repository should be marked as is_primary_operator: true - this is the
+# repository from which version tags are extracted for the Bill of Materials.
+
+repositories:
+  # Frontend/UI repository
+  my-dashboard:
+    url: "https://github.com/your-org/dashboard.git"
+    description: "UI/frontend source"
+    aliases:
+      - "dashboard"
+      - "frontend"
+      - "ui"
+    # Paths where version references might be found (for BOM generation)
+    version_paths:
+      - "components/dashboard/kustomization.yaml"
+      - "config/components/dashboard/kustomization.yaml"
+    version_pattern: "ref=\\s*([v0-9.]+)"
+
+  # Main operator repository (primary version source)
+  my-operator:
+    url: "https://github.com/your-org/operator.git"
+    description: "Version mappings and operator logic"
+    is_primary_operator: true
+    aliases:
+      - "operator"
+
+  # Model serving / API repository
+  my-api:
+    url: "https://github.com/your-org/api-server.git"
+    description: "Backend API server"
+    aliases:
+      - "api"
+      - "backend"
+      - "serving"
+    version_paths:
+      - "components/api/kustomization.yaml"
+    version_pattern: "ref=\\s*([v0-9a-z.-]+)"
+
+  # Pipeline/workflow repository
+  my-pipelines:
+    url: "https://github.com/your-org/pipelines.git"
+    description: "Pipeline orchestration"
+    aliases:
+      - "pipelines"
+      - "workflows"
+    version_paths:
+      - "components/pipelines/kustomization.yaml"
+    version_pattern: "ref=\\s*([v0-9.]+)"
+
+  # Test repository
+  my-tests:
+    url: "https://github.com/your-org/tests.git"
+    description: "Reference test implementations"
+    aliases:
+      - "tests"
+      - "e2e"
+
+# =============================================================================
+# VERSION CONFIGURATION
+# =============================================================================
+# Controls how the Bill of Materials (BOM) is generated.
+# The BOM maps product versions to component versions.
+
+version_config:
+  # Tag prefixes to scan in the primary operator repository
+  tag_prefixes:
+    - "v1*"
+    - "v2*"
+    - "v3*"
+
+  # Component directory names in the operator repo (maps to repository names)
+  # Format: "directory_name": "repository_name"
+  components:
+    dashboard: "my-dashboard"
+    api: "my-api"
+    pipelines: "my-pipelines"
+
+# =============================================================================
+# FEATURE HEURISTICS
+# =============================================================================
+# Define patterns to check if a feature exists in a specific version.
+# Used by the check_capability tool to verify feature support before testing.
+
+feature_heuristics:
+  # Example: Check if raw deployment mode exists
+  raw_deployment:
+    repo: "my-api"
+    pattern: "RawDeployment"
+    description: "Support for Raw Deployment mode"
+
+  # Example: Check if new UI feature exists
+  new_dashboard:
+    repo: "my-dashboard"
+    pattern: "NewDashboard|v2Dashboard"
+    description: "New dashboard UI components"
+
+  # Example: Check for v2 API support
+  api_v2:
+    repo: "my-api"
+    pattern: "v2beta1|v2alpha"
+    description: "V2 API support"
+
+  # Example: Check for specific integration
+  external_integration:
+    repo: "my-dashboard"
+    pattern: "ExternalService|external-service"
+    description: "External service integration"
+
+  # Example: Check for distributed features
+  distributed_mode:
+    repo: "my-dashboard"
+    pattern: "DistributedMode|distributed-mode"
+    description: "Distributed workload management"
+
+  # Example: Check for registry support
+  model_registry:
+    repo: "my-dashboard"
+    pattern: "ModelRegistry|model-registry"
+    description: "Model Registry UI integration"
+
+# =============================================================================
+# UI SEARCH CONFIGURATION
+# =============================================================================
+# Configure how UI element searches work (locate_ui_element tool).
+
+ui_search:
+  # Default repository for UI element searches
+  default_repo: "my-dashboard"
+
+  # Base paths to search for UI elements
+  search_paths:
+    - "frontend/src/pages"
+    - "frontend/src/components"
+    - "frontend/src"
+    - "src/pages"
+    - "src/components"
+
+  # Patterns to extract selectors from code
+  selector_patterns:
+    - 'data-testid[="{].*'
+    - 'aria-label[="{].*'
+    - 'id[="{].*'
+
+# =============================================================================
+# BACKEND SEARCH CONFIGURATION
+# =============================================================================
+# Configure how backend API searches work (verify_backend tool).
+
+backend_search:
+  # Route patterns by language
+  route_patterns:
+    typescript: "(app|router)\\.(get|post|put|delete|patch)"
+    go: "func.*Handler|http\\.Handle"
+    python: "@app\\.(get|post|put|delete)|@router\\."
+
+  # Type/interface patterns by language
+  type_patterns:
+    typescript: "(interface|type)\\s+\\w*"
+    go: "type\\s+\\w+\\s+struct"
+    python: "class\\s+\\w+.*:"
+
+  # Search paths by repository
+  search_paths:
+    my-dashboard:
+      routes: "backend/src"
+      types: "frontend/src"
+    my-operator:
+      types: "."
+    my-api:
+      types: "pkg"

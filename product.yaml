@@ -1,0 +1,108 @@
+# Product Knowledge Hub Configuration
+# ====================================
+# Configure this file for your product's repositories.
+# See examples/ directory for complete examples.
+#
+# Environment variable override: PRODUCT_CONFIG_PATH=/path/to/your/product.yaml
+
+name: "MyProduct"
+description: "Configure this for your product"
+
+# =============================================================================
+# REPOSITORIES
+# =============================================================================
+# Define the repositories that make up your product.
+# One repository should be marked as is_primary_operator: true - this is the
+# repository from which version tags are extracted for the Bill of Materials.
+
+repositories:
+  # Example frontend repository
+  my-frontend:
+    url: "https://github.com/your-org/frontend.git"
+    description: "Frontend UI"
+    aliases:
+      - "frontend"
+      - "ui"
+
+  # Example operator/backend repository (primary version source)
+  my-operator:
+    url: "https://github.com/your-org/operator.git"
+    description: "Main operator - version tags come from here"
+    is_primary_operator: true
+    aliases:
+      - "operator"
+      - "backend"
+
+# =============================================================================
+# VERSION CONFIGURATION
+# =============================================================================
+# Controls how the Bill of Materials (BOM) is generated.
+# The BOM maps product versions to component versions.
+
+version_config:
+  # Tag prefixes to scan in the primary operator repository
+  tag_prefixes:
+    - "v*"
+
+  # Component directory names in the operator repo (maps to repository names)
+  # Format: "directory_name": "repository_name"
+  components:
+    frontend: "my-frontend"
+
+# =============================================================================
+# FEATURE HEURISTICS (Optional)
+# =============================================================================
+# Define patterns to check if a feature exists in a specific version.
+# Used by the check_capability tool to verify feature support before testing.
+
+feature_heuristics:
+  # Example feature check
+  # my_feature:
+  #   repo: "my-frontend"
+  #   pattern: "FeatureComponent"
+  #   description: "My feature description"
+
+# =============================================================================
+# UI SEARCH CONFIGURATION (Optional)
+# =============================================================================
+# Configure how UI element searches work (locate_ui_element tool).
+
+ui_search:
+  # Default repository for UI element searches
+  default_repo: "my-frontend"
+
+  # Base paths to search for UI elements
+  search_paths:
+    - "src/components"
+    - "src/pages"
+    - "src"
+
+  # Patterns to extract selectors from code
+  selector_patterns:
+    - 'data-testid[="{].*'
+    - 'aria-label[="{].*'
+    - 'id[="{].*'
+
+# =============================================================================
+# BACKEND SEARCH CONFIGURATION (Optional)
+# =============================================================================
+# Configure how backend API searches work (verify_backend tool).
+
+backend_search:
+  # Route patterns by language
+  route_patterns:
+    typescript: "(app|router)\\.(get|post|put|delete|patch)"
+    go: "func.*Handler|http\\.Handle"
+    python: "@app\\.(get|post|put|delete)|@router\\."
+
+  # Type/interface patterns by language
+  type_patterns:
+    typescript: "(interface|type)\\s+\\w*"
+    go: "type\\s+\\w+\\s+struct"
+    python: "class\\s+\\w+.*:"
+
+  # Search paths by repository
+  search_paths:
+    my-frontend:
+      routes: "src/api"
+      types: "src/types"
