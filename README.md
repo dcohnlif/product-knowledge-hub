@@ -228,6 +228,25 @@ Add to `~/.config/claude/mcp.json`:
 
 ---
 
+## Testing
+
+The project includes a comprehensive test suite with **157 tests** covering all modules.
+
+```bash
+# Install dev dependencies
+uv sync --dev
+
+# Run all tests
+uv run python -m pytest tests/ -v
+
+# Run with coverage
+uv run python -m pytest tests/ --cov=src --cov-report=term-missing
+```
+
+For detailed testing documentation, CI integration, and test categories, see **[tests/TESTS.md](tests/TESTS.md)**.
+
+---
+
 ## Contributing
 
 We love contributions! Please see [CONTRIBUTING.md](CONTRIBUTING.md).

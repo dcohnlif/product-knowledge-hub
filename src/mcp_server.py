@@ -31,6 +31,7 @@ Environment:
 
 import asyncio
 import json
+import logging
 import re
 import subprocess
 from pathlib import Path
@@ -43,6 +44,8 @@ from mcp.types import TextContent, Tool
 from .git_lens import GitLens, GitLensError
 from .bom import BOM
 from .config import load_config, get_config, ConfigError
+
+logger = logging.getLogger(__name__)
 
 # Project root for resolving paths
 PROJECT_ROOT = Path(__file__).parent.parent
@@ -325,9 +328,16 @@ async def call_tool(name: str, arguments: dict) -> list[TextContent]:
         elif name == "check_capability":
             return await handle_check_capability(arguments)
         else:
+            logger.warning("Unknown tool requested: %s", name)
             return [TextContent(type="text", text=f"Unknown tool: {name}")]
-    except Exception as e:
+    except (GitLensError, ConfigError, ValueError, KeyError) as e:
+        # Expected errors - return user-friendly message
+        logger.info("Tool %s returned error: %s", name, e)
         return [TextContent(type="text", text=f"Error: {str(e)}")]
+    except Exception as e:
+        # Unexpected errors - log full traceback for debugging
+        logger.exception("Unexpected error in tool %s: %s", name, e)
+        return [TextContent(type="text", text=f"Internal error: {str(e)}")]
 
 
 async def handle_list_versions() -> list[TextContent]:

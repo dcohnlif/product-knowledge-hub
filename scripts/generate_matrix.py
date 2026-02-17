@@ -17,9 +17,10 @@ Environment:
     PRODUCT_CONFIG_PATH: Optional path to product.yaml (defaults to project root)
 """
 
-import subprocess
 import json
+import logging
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -29,14 +30,31 @@ sys.path.insert(0, str(PROJECT_ROOT))
 
 from src.config import load_config, ConfigError
 
+# Configure logging for script
+logging.basicConfig(
+    level=logging.INFO,
+    format='%(levelname)s: %(message)s'
+)
+logger = logging.getLogger(__name__)
+
 OUTPUT_FILE = PROJECT_ROOT / "config" / "version_matrix.json"
 
 
-def run_cmd(cmd: str, cwd: Path | None = None) -> str:
-    """Run a shell command and return output."""
+def run_git_cmd(args: list[str], cwd: Path) -> str:
+    """Run a git command safely without shell interpolation.
+
+    Args:
+        args: Git command arguments (without 'git' prefix).
+        cwd: Working directory for the command.
+
+    Returns:
+        Command stdout as string.
+
+    Raises:
+        subprocess.CalledProcessError: If command fails.
+    """
     return subprocess.check_output(
-        cmd,
-        shell=True,
+        ["git"] + args,
         cwd=cwd,
         text=True,
         stderr=subprocess.DEVNULL
@@ -50,7 +68,7 @@ def get_component_ref(operator_repo: Path, operator_tag: str, component_path: st
     Uses 'git show <tag>:<path>' to read file content at a specific version.
     """
     try:
-        content = run_cmd(f"git show {operator_tag}:{component_path}", cwd=operator_repo)
+        content = run_git_cmd(["show", f"{operator_tag}:{component_path}"], cwd=operator_repo)
         match = re.search(regex_pattern, content)
         if match:
             return match.group(1)
@@ -139,7 +157,7 @@ def build_matrix():
     raw_tags = []
     for prefix in tag_prefixes:
         try:
-            tags = run_cmd(f"git tag -l '{prefix}'", cwd=operator_repo)
+            tags = run_git_cmd(["tag", "-l", prefix], cwd=operator_repo)
             if tags:
                 raw_tags.extend(tags.split('\n'))
         except subprocess.CalledProcessError:

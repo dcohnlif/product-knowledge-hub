@@ -16,11 +16,14 @@ Example:
 """
 
 import json
+import logging
 import re
 from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -69,20 +72,28 @@ class BOM:
     def _load(self):
         """Load version matrix from JSON file."""
         if self.matrix_path.exists():
-            with open(self.matrix_path) as f:
-                self._matrix = json.load(f)
+            try:
+                with open(self.matrix_path) as f:
+                    self._matrix = json.load(f)
+                logger.info("Loaded version matrix with %d versions", len(self._matrix))
+            except json.JSONDecodeError as e:
+                logger.error("Invalid JSON in version matrix %s: %s", self.matrix_path, e)
+                self._matrix = {}
         else:
             # Don't fail - allow operation without matrix for testing
+            logger.debug("Version matrix not found at %s, using empty matrix", self.matrix_path)
             self._matrix = {}
 
     def _load_aliases(self):
         """Load component aliases from product configuration."""
         try:
-            from .config import get_config
+            from .config import get_config, ConfigError
             config = get_config()
             self._component_aliases = config.get_component_aliases()
-        except Exception:
+            logger.debug("Loaded %d component aliases from config", len(self._component_aliases))
+        except (ConfigError, ImportError) as e:
             # Fallback to empty aliases if config not available
+            logger.debug("Config not available for aliases, using fallback: %s", e)
             self._component_aliases = {}
 
         # If no aliases from config, build from matrix keys

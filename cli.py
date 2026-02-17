@@ -31,9 +31,13 @@ PROJECT_ROOT = Path(__file__).parent
 def _get_product_name() -> str:
     """Get the product name from configuration."""
     try:
-        from src.config import get_config
+        from src.config import get_config, ConfigError
         return get_config().name
-    except Exception:
+    except ConfigError:
+        # Config not available, use generic name
+        return "Product"
+    except ImportError:
+        # Module not available (shouldn't happen normally)
         return "Product"
 
 
@@ -267,13 +271,15 @@ def status():
 
     # Show configuration
     try:
-        from src.config import get_config
+        from src.config import get_config, ConfigError
         config = get_config()
         click.echo(f"Product: {config.name}")
         click.echo(f"Description: {config.description}")
         click.echo(f"Configured repos: {', '.join(config.list_repos())}")
-    except Exception as e:
-        click.echo(f"Configuration: Error loading ({e})")
+    except ConfigError as e:
+        click.echo(f"Configuration: Not loaded ({e})")
+    except ImportError as e:
+        click.echo(f"Configuration: Module error ({e})")
 
     click.echo()
 
@@ -317,17 +323,17 @@ def config():
     Displays the loaded product.yaml configuration.
     """
     try:
-        from src.config import get_config
-        config = get_config()
+        from src.config import get_config, ConfigError
+        cfg = get_config()
 
         click.echo("Product Configuration")
         click.echo("=" * 40)
-        click.echo(f"Name: {config.name}")
-        click.echo(f"Description: {config.description}")
+        click.echo(f"Name: {cfg.name}")
+        click.echo(f"Description: {cfg.description}")
         click.echo()
 
         click.echo("Repositories:")
-        for name, repo in config.repositories.items():
+        for name, repo in cfg.repositories.items():
             operator_mark = " (primary operator)" if repo.is_primary_operator else ""
             click.echo(f"  {name}{operator_mark}")
             click.echo(f"    URL: {repo.url}")
@@ -336,16 +342,18 @@ def config():
 
         click.echo()
         click.echo("Feature Heuristics:")
-        for name, heuristic in config.feature_heuristics.items():
+        for name, heuristic in cfg.feature_heuristics.items():
             click.echo(f"  {name}: {heuristic.description}")
 
         click.echo()
         click.echo("Version Config:")
-        click.echo(f"  Tag prefixes: {config.version_config.tag_prefixes}")
-        click.echo(f"  Components: {config.version_config.components}")
+        click.echo(f"  Tag prefixes: {cfg.version_config.tag_prefixes}")
+        click.echo(f"  Components: {cfg.version_config.components}")
 
-    except Exception as e:
-        click.echo(f"Error loading configuration: {e}", err=True)
+    except ConfigError as e:
+        click.echo(f"Configuration error: {e}", err=True)
+    except ImportError as e:
+        click.echo(f"Module import error: {e}", err=True)
 
 
 @cli.command()

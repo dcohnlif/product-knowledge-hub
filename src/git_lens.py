@@ -130,9 +130,15 @@ class GitLens:
         This searches the repository at a specific tag/branch without
         performing a checkout. The working directory is never modified.
 
+        Security note: The pattern parameter is passed directly to git grep.
+        This is safe because:
+        1. We use subprocess with shell=False (argument list, not string)
+        2. Git grep interprets the pattern as a regex, not a shell command
+        3. Git's internal argument parsing prevents shell injection
+
         Args:
             version_tag: Git tag or branch to search (e.g., "v2.15.0").
-            pattern: Regex pattern to search for.
+            pattern: Regex pattern to search for (passed safely to git grep).
             path_filter: Path within repo to search (e.g., "frontend/src/").
             ignore_case: Whether to ignore case in search.
             max_results: Maximum number of results to return.

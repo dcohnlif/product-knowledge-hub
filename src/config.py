@@ -17,12 +17,16 @@ Example usage:
     repos = config.repositories
 """
 
+import logging
 import os
+import threading
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 import yaml
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -147,9 +151,10 @@ class ConfigError(Exception):
     pass
 
 
-# Global config instance (lazy loaded)
+# Global config instance (lazy loaded, thread-safe)
 _config: ProductConfig | None = None
 _config_path: Path | None = None
+_config_lock = threading.Lock()
 
 
 def _parse_repository(name: str, data: dict[str, Any]) -> Repository:
@@ -226,6 +231,8 @@ def _parse_config(data: dict[str, Any]) -> ProductConfig:
 def load_config(config_path: str | Path | None = None) -> ProductConfig:
     """Load product configuration from YAML file.
 
+    This function is thread-safe and caches the configuration.
+
     Args:
         config_path: Path to product.yaml. If None, uses default location
                      or PRODUCT_CONFIG_PATH environment variable.
@@ -248,30 +255,36 @@ def load_config(config_path: str | Path | None = None) -> ProductConfig:
     else:
         config_path = Path(config_path)
 
-    # Return cached config if same path
-    if _config is not None and _config_path == config_path:
+    # Thread-safe configuration loading
+    with _config_lock:
+        # Return cached config if same path
+        if _config is not None and _config_path == config_path:
+            return _config
+
+        # Load and parse
+        if not config_path.exists():
+            logger.error("Configuration file not found: %s", config_path)
+            raise ConfigError(
+                f"Configuration file not found: {config_path}\n"
+                "Create a product.yaml file or set PRODUCT_CONFIG_PATH environment variable."
+            )
+
+        try:
+            with open(config_path) as f:
+                data = yaml.safe_load(f)
+        except yaml.YAMLError as e:
+            logger.error("Invalid YAML in %s: %s", config_path, e)
+            raise ConfigError(f"Invalid YAML in {config_path}: {e}")
+
+        if not data:
+            logger.error("Empty configuration file: %s", config_path)
+            raise ConfigError(f"Empty configuration file: {config_path}")
+
+        _config = _parse_config(data)
+        _config_path = config_path
+        logger.info("Loaded configuration from %s", config_path)
+
         return _config
-
-    # Load and parse
-    if not config_path.exists():
-        raise ConfigError(
-            f"Configuration file not found: {config_path}\n"
-            "Create a product.yaml file or set PRODUCT_CONFIG_PATH environment variable."
-        )
-
-    try:
-        with open(config_path) as f:
-            data = yaml.safe_load(f)
-    except yaml.YAMLError as e:
-        raise ConfigError(f"Invalid YAML in {config_path}: {e}")
-
-    if not data:
-        raise ConfigError(f"Empty configuration file: {config_path}")
-
-    _config = _parse_config(data)
-    _config_path = config_path
-
-    return _config
 
 
 def get_config() -> ProductConfig:
@@ -291,9 +304,14 @@ def get_config() -> ProductConfig:
 def reload_config() -> ProductConfig:
     """Reload configuration from disk.
 
+    This function is thread-safe.
+
     Returns:
         ProductConfig instance.
     """
     global _config
-    _config = None
-    return load_config(_config_path)
+    with _config_lock:
+        current_path = _config_path
+        _config = None
+    logger.info("Reloading configuration")
+    return load_config(current_path)
