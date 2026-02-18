@@ -23,12 +23,15 @@ import re
 import subprocess
 import sys
 from pathlib import Path
+from typing import Optional
 
 # Add project root to path for imports
 PROJECT_ROOT = Path(__file__).parent.parent
 sys.path.insert(0, str(PROJECT_ROOT))
 
 from src.config import load_config, ConfigError
+from src.constants import GIT_COMMAND_TIMEOUT
+from src.utils import version_sort_key
 
 # Configure logging for script
 logging.basicConfig(
@@ -52,12 +55,14 @@ def run_git_cmd(args: list[str], cwd: Path) -> str:
 
     Raises:
         subprocess.CalledProcessError: If command fails.
+        subprocess.TimeoutExpired: If command times out.
     """
     return subprocess.check_output(
         ["git"] + args,
         cwd=cwd,
         text=True,
-        stderr=subprocess.DEVNULL
+        stderr=subprocess.DEVNULL,
+        timeout=GIT_COMMAND_TIMEOUT,
     ).strip()
 
 
@@ -121,13 +126,7 @@ def get_component_version_robust(
     return None
 
 
-def parse_version(tag: str) -> list[int]:
-    """Parse version tag into sortable list of integers."""
-    nums = re.findall(r'\d+', tag)
-    return [int(n) for n in nums] if nums else [0]
-
-
-def build_matrix():
+def build_matrix() -> None:
     """Build the version matrix from operator tags."""
     try:
         config = load_config()
@@ -164,7 +163,7 @@ def build_matrix():
             pass
 
     # Sort by version number
-    tags = sorted([t for t in raw_tags if t], key=parse_version)
+    tags = sorted([t for t in raw_tags if t], key=version_sort_key)
 
     if not tags:
         print("No version tags found.")

@@ -10,12 +10,19 @@ Example:
     >>> content = lens.read_file("v1.0.0", "src/App.tsx")
 """
 
+__all__ = [
+    "GitLens",
+    "GitLensError",
+    "SearchMatch",
+]
+
 import re
-import shlex
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 from typing import List, Optional
+
+from .constants import GIT_COMMAND_TIMEOUT, MAX_SEARCH_RESULTS
 
 
 @dataclass
@@ -106,7 +113,7 @@ class GitLens:
                 capture_output=True,
                 text=True,
                 check=True,
-                timeout=60,  # Prevent hanging
+                timeout=GIT_COMMAND_TIMEOUT,
             )
             return result.stdout.strip()
         except subprocess.CalledProcessError as e:
@@ -123,7 +130,7 @@ class GitLens:
         pattern: str,
         path_filter: str = ".",
         ignore_case: bool = False,
-        max_results: int = 100,
+        max_results: int = MAX_SEARCH_RESULTS,
     ) -> List[SearchMatch]:
         """Search code at a specific version using git grep.
 

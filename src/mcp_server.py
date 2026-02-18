@@ -29,11 +29,20 @@ Environment:
     PRODUCT_CONFIG_PATH: Optional path to product.yaml
 """
 
+__all__ = [
+    "server",
+    "get_bom",
+    "get_lens",
+    "available_repos",
+    "main",
+]
+
 import asyncio
 import json
 import logging
 import re
 import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -44,6 +53,18 @@ from mcp.types import TextContent, Tool
 from .git_lens import GitLens, GitLensError
 from .bom import BOM
 from .config import load_config, get_config, ConfigError
+from .constants import (
+    REFRESH_TIMEOUT,
+    MAX_DISPLAYED_RESULTS,
+    MAX_UI_MATCHES,
+    MAX_CROSS_REF_DOCS,
+    MAX_CROSS_REF_IMPL,
+    MAX_KEYWORD_SEARCHES,
+    MAX_KEYWORDS_PER_SEARCH,
+    MAX_CONTENT_PREVIEW_LENGTH,
+    MAX_SAMPLE_LOCATIONS,
+)
+from .utils import get_product_name
 
 logger = logging.getLogger(__name__)
 
@@ -53,10 +74,42 @@ REPOS_DIR = PROJECT_ROOT / "repos"
 
 # Initialize server
 server = Server("product-knowledge-hub")
-bom = BOM()
+
+# Lazy-initialized BOM instance (prevents import-time side effects)
+_bom: BOM | None = None
 
 # Repository lenses (lazy initialization)
 _lenses: dict[str, GitLens] = {}
+
+
+def get_bom() -> BOM:
+    """Get the BOM instance, creating it lazily if needed.
+
+    This ensures the BOM is not loaded at import time, which would
+    cause issues if the configuration isn't ready yet.
+
+    Returns:
+        The BOM instance.
+    """
+    global _bom
+    if _bom is None:
+        _bom = BOM()
+    return _bom
+
+
+def validate_args(args: dict[str, Any], required: list[str]) -> None:
+    """Validate that required arguments are present.
+
+    Args:
+        args: The arguments dictionary to validate.
+        required: List of required argument names.
+
+    Raises:
+        ValueError: If any required arguments are missing.
+    """
+    missing = [k for k in required if k not in args or args[k] is None]
+    if missing:
+        raise ValueError(f"Missing required arguments: {', '.join(missing)}")
 
 
 def get_lens(repo_name: str) -> GitLens:
@@ -111,19 +164,13 @@ def _get_repo_list() -> list[str]:
         return available_repos()
 
 
-def _get_product_name() -> str:
-    """Get the product name from configuration."""
-    try:
-        config = get_config()
-        return config.name
-    except ConfigError:
-        return "Product"
+# _get_product_name is imported from .utils
 
 
 @server.list_tools()
 async def list_tools() -> list[Tool]:
     """List all available MCP tools."""
-    product_name = _get_product_name()
+    product_name = get_product_name()
     repos = _get_repo_list()
     feature_heuristics = _get_feature_heuristics()
 
@@ -308,7 +355,7 @@ async def list_tools() -> list[Tool]:
 
 
 @server.call_tool()
-async def call_tool(name: str, arguments: dict) -> list[TextContent]:
+async def call_tool(name: str, arguments: dict[str, Any]) -> list[TextContent]:
     """Handle tool invocations."""
     try:
         if name == "list_versions":
@@ -342,6 +389,7 @@ async def call_tool(name: str, arguments: dict) -> list[TextContent]:
 
 async def handle_list_versions() -> list[TextContent]:
     """Handle list_versions tool."""
+    bom = get_bom()
     if not bom.is_loaded():
         return [TextContent(
             type="text",
@@ -350,7 +398,7 @@ async def handle_list_versions() -> list[TextContent]:
 
     versions = bom.list_versions()
     result = {
-        "product": _get_product_name(),
+        "product": get_product_name(),
         "total_versions": len(versions),
         "versions": versions,
         "latest": versions[-1] if versions else None,
@@ -358,14 +406,16 @@ async def handle_list_versions() -> list[TextContent]:
     return [TextContent(type="text", text=json.dumps(result, indent=2))]
 
 
-async def handle_search_code(args: dict) -> list[TextContent]:
+async def handle_search_code(args: dict[str, Any]) -> list[TextContent]:
     """Handle search_code tool."""
-    version = args["version"]
-    repo = args["repo"]
-    pattern = args["pattern"]
-    path = args.get("path", ".")
+    validate_args(args, ["version", "repo", "pattern"])
+    version = str(args["version"])
+    repo = str(args["repo"])
+    pattern = str(args["pattern"])
+    path = str(args.get("path", "."))
 
     # Resolve version to component tag
+    bom = get_bom()
     tag = bom.get_component_tag(version, repo)
     if not tag:
         return [TextContent(type="text", text=f"Unknown version: {version}")]
@@ -386,20 +436,22 @@ async def handle_search_code(args: dict) -> list[TextContent]:
         "total_matches": len(matches),
         "matches": [
             {"file": m.file, "line": m.line, "content": m.content}
-            for m in matches[:50]  # Limit results
+            for m in matches[:MAX_DISPLAYED_RESULTS]
         ],
     }
     return [TextContent(type="text", text=json.dumps(result, indent=2))]
 
 
-async def handle_read_file(args: dict) -> list[TextContent]:
+async def handle_read_file(args: dict[str, Any]) -> list[TextContent]:
     """Handle read_file tool."""
-    version = args["version"]
-    repo = args["repo"]
-    file_path = args["file_path"]
+    validate_args(args, ["version", "repo", "file_path"])
+    version = str(args["version"])
+    repo = str(args["repo"])
+    file_path = str(args["file_path"])
     start_line = args.get("start_line")
     end_line = args.get("end_line")
 
+    bom = get_bom()
     tag = bom.get_component_tag(version, repo)
     if not tag:
         return [TextContent(type="text", text=f"Unknown version: {version}")]
@@ -411,7 +463,7 @@ async def handle_read_file(args: dict) -> list[TextContent]:
 
     try:
         if start_line and end_line:
-            content = lens.read_lines(tag, file_path, start_line, end_line)
+            content = lens.read_lines(tag, file_path, int(start_line), int(end_line))
         else:
             content = lens.read_file(tag, file_path)
     except GitLensError as e:
@@ -420,14 +472,15 @@ async def handle_read_file(args: dict) -> list[TextContent]:
     return [TextContent(type="text", text=content)]
 
 
-async def handle_locate_ui_element(args: dict) -> list[TextContent]:
+async def handle_locate_ui_element(args: dict[str, Any]) -> list[TextContent]:
     """Handle locate_ui_element tool.
 
     Searches the configured UI repository for UI selectors matching the label.
     """
-    version = args["version"]
-    label = args["label"]
-    component = args.get("component", "")
+    validate_args(args, ["version", "label"])
+    version = str(args["version"])
+    label = str(args["label"])
+    component = str(args.get("component", ""))
 
     # Get UI search configuration
     try:
@@ -444,6 +497,7 @@ async def handle_locate_ui_element(args: dict) -> list[TextContent]:
     if not ui_repo:
         return [TextContent(type="text", text="No UI repository configured")]
 
+    bom = get_bom()
     tag = bom.get_component_tag(version, ui_repo)
     if not tag:
         return [TextContent(type="text", text=f"Unknown version: {version}")]
@@ -467,7 +521,7 @@ async def handle_locate_ui_element(args: dict) -> list[TextContent]:
     all_matches = []
 
     # Search for selectors
-    for keyword in keywords[:3]:  # Limit to avoid too many searches
+    for keyword in keywords[:MAX_KEYWORD_SEARCHES]:
         for path in search_paths:
             for pattern_template in selector_patterns:
                 try:
@@ -499,18 +553,19 @@ async def handle_locate_ui_element(args: dict) -> list[TextContent]:
         "component": component or "all",
         "tag": tag,
         "selectors_found": len(unique_matches),
-        "matches": unique_matches[:20],
+        "matches": unique_matches[:MAX_UI_MATCHES],
     }
     return [TextContent(type="text", text=json.dumps(result, indent=2))]
 
 
-async def handle_verify_backend(args: dict) -> list[TextContent]:
+async def handle_verify_backend(args: dict[str, Any]) -> list[TextContent]:
     """Handle verify_backend tool.
 
     Searches for API routes and types using configuration.
     """
-    version = args["version"]
-    feature = args["feature"]
+    validate_args(args, ["version", "feature"])
+    version = str(args["version"])
+    feature = str(args["feature"])
 
     keywords = re.findall(r"\w+", feature.lower())
     results: dict[str, Any] = {"feature": feature, "version": version, "routes": [], "types": []}
@@ -528,6 +583,7 @@ async def handle_verify_backend(args: dict) -> list[TextContent]:
         search_paths = {}
 
     # Search each configured repository
+    bom = get_bom()
     for repo_name in _get_repo_list():
         tag = bom.get_component_tag(version, repo_name)
         if not tag:
@@ -543,7 +599,7 @@ async def handle_verify_backend(args: dict) -> list[TextContent]:
         # Search for routes
         route_path = repo_paths.get("routes", ".")
         for lang, pattern_template in route_patterns.items():
-            for kw in keywords[:2]:
+            for kw in keywords[:MAX_KEYWORDS_PER_SEARCH]:
                 try:
                     pattern = rf"{pattern_template}.*{kw}"
                     routes = lens.search(tag, pattern, route_path, ignore_case=True)
@@ -557,7 +613,7 @@ async def handle_verify_backend(args: dict) -> list[TextContent]:
         # Search for types
         type_path = repo_paths.get("types", ".")
         for lang, pattern_template in type_patterns.items():
-            for kw in keywords[:2]:
+            for kw in keywords[:MAX_KEYWORDS_PER_SEARCH]:
                 try:
                     pattern = rf"{pattern_template}.*{kw}"
                     types = lens.search(tag, pattern, type_path, ignore_case=True)
@@ -571,13 +627,14 @@ async def handle_verify_backend(args: dict) -> list[TextContent]:
     return [TextContent(type="text", text=json.dumps(results, indent=2))]
 
 
-async def handle_cross_reference(args: dict) -> list[TextContent]:
+async def handle_cross_reference(args: dict[str, Any]) -> list[TextContent]:
     """Handle cross_reference tool.
 
     Links documentation concepts to implementation code.
     """
-    version = args["version"]
-    concept = args["concept"]
+    validate_args(args, ["version", "concept"])
+    version = str(args["version"])
+    concept = str(args["concept"])
 
     keywords = re.findall(r"\w+", concept.lower())
     results: dict[str, Any] = {
@@ -588,6 +645,7 @@ async def handle_cross_reference(args: dict) -> list[TextContent]:
     }
 
     # Search all repositories
+    bom = get_bom()
     for repo_name in _get_repo_list():
         tag = bom.get_component_tag(version, repo_name)
         if not tag:
@@ -599,24 +657,24 @@ async def handle_cross_reference(args: dict) -> list[TextContent]:
             continue
 
         # Search markdown docs
-        for kw in keywords[:2]:
+        for kw in keywords[:MAX_KEYWORDS_PER_SEARCH]:
             try:
                 docs = lens.search(tag, kw, "docs", ignore_case=True)
                 docs.extend(lens.search(tag, kw, "README", ignore_case=True))
                 results["documentation"].extend([
-                    {"file": d.file, "line": d.line, "content": d.content[:100], "repo": repo_name}
-                    for d in docs[:5]
+                    {"file": d.file, "line": d.line, "content": d.content[:MAX_CONTENT_PREVIEW_LENGTH], "repo": repo_name}
+                    for d in docs[:MAX_CROSS_REF_DOCS]
                 ])
             except GitLensError:
                 pass
 
         # Search implementation
-        for kw in keywords[:2]:
+        for kw in keywords[:MAX_KEYWORDS_PER_SEARCH]:
             try:
                 impl = lens.search(tag, rf"(func|function|class|def)\s+\w*{kw}", ".", ignore_case=True)
                 results["implementation"].extend([
                     {"file": i.file, "line": i.line, "content": i.content, "repo": repo_name}
-                    for i in impl[:10]
+                    for i in impl[:MAX_CROSS_REF_IMPL]
                 ])
             except GitLensError:
                 pass
@@ -630,17 +688,17 @@ async def handle_refresh_knowledge() -> list[TextContent]:
     Triggers git fetch and reloads the BOM. Useful for containerized deployments
     that need to discover new versions without restart.
     """
-    global bom
+    global _bom, _lenses
 
     # Run setup_repos.py to fetch latest
     setup_script = PROJECT_ROOT / "scripts" / "setup_repos.py"
     try:
         subprocess.run(
-            ["python3", str(setup_script)],
+            [sys.executable, str(setup_script)],
             cwd=PROJECT_ROOT,
             check=True,
             capture_output=True,
-            timeout=300,
+            timeout=REFRESH_TIMEOUT,
         )
     except subprocess.CalledProcessError as e:
         return [TextContent(type="text", text=f"Error fetching repos: {e.stderr}")]
@@ -651,41 +709,43 @@ async def handle_refresh_knowledge() -> list[TextContent]:
     matrix_script = PROJECT_ROOT / "scripts" / "generate_matrix.py"
     try:
         subprocess.run(
-            ["python3", str(matrix_script)],
+            [sys.executable, str(matrix_script)],
             cwd=PROJECT_ROOT,
             check=True,
             capture_output=True,
-            timeout=300,
+            timeout=REFRESH_TIMEOUT,
         )
     except subprocess.CalledProcessError as e:
         return [TextContent(type="text", text=f"Error generating matrix: {e.stderr}")]
 
     # Reload BOM
+    bom = get_bom()
     bom.reload()
 
     # Clear lens cache
-    global _lenses
     _lenses = {}
 
+    versions = bom.list_versions()
     result = {
         "status": "success",
-        "product": _get_product_name(),
+        "product": get_product_name(),
         "message": "Knowledge base updated successfully",
-        "versions_available": len(bom.list_versions()),
-        "latest_version": bom.list_versions()[-1] if bom.list_versions() else None,
+        "versions_available": len(versions),
+        "latest_version": versions[-1] if versions else None,
     }
     return [TextContent(type="text", text=json.dumps(result, indent=2))]
 
 
-async def handle_check_capability(args: dict) -> list[TextContent]:
+async def handle_check_capability(args: dict[str, Any]) -> list[TextContent]:
     """Handle check_capability tool.
 
     Verifies if a feature is supported in the target version by
     searching for code artifacts. This prevents false test failures when
     testing features that don't exist in older versions.
     """
-    feature_name = args["feature_name"]
-    version = args["version"]
+    validate_args(args, ["feature_name", "version"])
+    feature_name = str(args["feature_name"])
+    version = str(args["version"])
 
     feature_heuristics = _get_feature_heuristics()
 
@@ -705,6 +765,7 @@ async def handle_check_capability(args: dict) -> list[TextContent]:
     description = rule["description"]
 
     # Resolve version to component tag
+    bom = get_bom()
     tag = bom.get_component_tag(version, repo)
     if not tag:
         result = {
@@ -748,7 +809,7 @@ async def handle_check_capability(args: dict) -> list[TextContent]:
     if is_supported and matches:
         result["sample_locations"] = [
             {"file": m.file, "line": m.line}
-            for m in matches[:3]
+            for m in matches[:MAX_SAMPLE_LOCATIONS]
         ]
 
     return [TextContent(type="text", text=json.dumps(result, indent=2))]

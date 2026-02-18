@@ -4,22 +4,22 @@
 [![Python 3.11+](https://img.shields.io/badge/python-3.11+-blue.svg)](https://www.python.org/downloads/)
 [![GitHub](https://img.shields.io/github/stars/dcohnlif/product-knowledge-hub?style=social)](https://github.com/dcohnlif/product-knowledge-hub)
 
-**Give your AI Agents "X-Ray Vision" into your source code.**
+**Version-aware code intelligence for AI agents.**
 
-> Query any version. Find any selector. Verify any feature. Instantly.
+> Query any version. Search any file. Verify any feature. Instantly.
 
 ---
 
 ## Why This Exists
 
-AI agents are powerful, but when they generate tests, they often "hallucinate" selectors or assume features exist in versions where they don't. This leads to flaky tests and broken pipelines.
+AI agents are powerful, but they lack awareness of your codebase across versions. They guess at code structure, assume features exist when they don't, and can't answer "how did this work in v1.0?"
 
-**Product Knowledge Hub** solves this by giving your Agent a direct line to the **Source of Truth**—your codebase. It allows agents to "teleport" into any version of your product to retrieve accurate, version-specific facts without the slowness of checking out git branches.
+**Product Knowledge Hub** gives your AI agent direct access to the **Source of Truth**—your codebase at any version. Agents can "teleport" into any release to retrieve accurate, version-specific facts without checking out git branches.
 
 | The Old Way (Guesswork) | The Knowledge Hub Way (Ground Truth) |
 |-------------------------|---------------------------------------|
-| Agent guesses `data-testid="submit"` | Agent looks up `data-testid="submit-btn-v2"` |
-| Agent fails on v2.16 because it assumes v3.0 features | Agent verifies feature existence before testing |
+| Agent guesses at code structure | Agent searches actual code at the exact version |
+| Agent assumes features exist | Agent verifies feature existence before proceeding |
 | Context switching takes seconds/minutes (Git checkout) | Context switching takes milliseconds (Zero-Checkout) |
 
 ---
@@ -50,17 +50,54 @@ uv sync
 
 ### 2. Define Your Product
 
-Create a simple `product.yaml` to tell the Hub where your code lives.
+**Option A: Use the setup wizard** (recommended):
+
+```bash
+# Unix (macOS/Linux)
+./setup.sh
+
+# Windows
+setup.bat
+```
+
+The wizard automatically creates `product.yaml` from the example template and guides you through configuration.
+
+**Option B: Edit manually** — Copy the example and customize:
+
+```bash
+cp product.yaml.example product.yaml
+# Edit product.yaml with your repository URLs
+```
+
+**Single repository** (most common):
 
 ```yaml
-name: "MySaaSPlatform"
+name: "MyProject"
+repositories:
+  my-app:
+    url: "https://github.com/myorg/my-app.git"   # <-- CHANGE THIS
+    is_primary_operator: true   # Version tags are read from this repo
+version_config:
+  tag_prefixes: ["v*"]   # Scans for tags like v1.0.0, v2.0.0
+```
+
+**Multiple repositories:**
+
+```yaml
+name: "MyProject"
 repositories:
   frontend:
     url: "https://github.com/myorg/frontend.git"
-    is_primary_operator: true  # Tags here define your product versions
+    is_primary_operator: true   # Pick ONE repo where version tags live
+  backend:
+    url: "https://github.com/myorg/backend.git"
+  docs:
+    url: "https://github.com/myorg/docs.git"
 version_config:
   tag_prefixes: ["v*"]
 ```
+
+> **Tip:** Run `uv run cli.py validate product.yaml` to check your configuration.
 
 ### 3. Initialize
 
@@ -81,17 +118,18 @@ uv run cli.py serve
 
 ## The Brain: MCP Tools
 
-Once connected, your AI Agent gains access to these specific tools:
+Once connected, your AI Agent gains access to these tools:
 
-| Tool | The "Superpower" It Gives the Agent |
-|------|-------------------------------------|
-| `locate_ui_element` | "Find the exact Playwright selector for the 'Login' button in v2.14." |
-| `check_capability` | "Does v1.9 support the 'Dark Mode' feature? (If no, skip test)." |
-| `verify_backend` | "Get the exact API schema for the /users endpoint in v3.0." |
-| `search_code` | "Find all occurrences of this error message in the v2.0 source." |
-| `read_file` | "Read the exact contents of App.tsx at version v1.5." |
-| `list_versions` | "What versions are available in the knowledge base?" |
-| `refresh_knowledge` | "Fetch the latest tags and update the version matrix." |
+| Tool | What It Does |
+|------|--------------|
+| `search_code` | Search code with regex at any version — "Find all API routes in v2.0" |
+| `read_file` | Read any file at any version — "Show me App.tsx from v1.5" |
+| `list_versions` | List all available versions in the knowledge base |
+| `check_capability` | Verify if a feature exists in a version before proceeding |
+| `locate_ui_element` | Find UI selectors (data-testid, aria-label) for test automation |
+| `verify_backend` | Find API routes and type definitions |
+| `cross_reference` | Link documentation concepts to implementation code |
+| `refresh_knowledge` | Fetch latest tags and update the version matrix |
 
 ---
 
@@ -102,14 +140,14 @@ Once connected, your AI Agent gains access to these specific tools:
 ```bash
 # Slow. Mutates disk. Breaks other processes.
 git checkout v2.16.0  # 5-30s
-grep -r "data-testid" src/
+grep -r "handleAuth" src/
 ```
 
 **Product Knowledge Hub:**
 
 ```bash
 # Instant. No side effects. Parallel-safe.
-uv run cli.py search v2.16.0 "data-testid" --repo frontend  # <200ms
+uv run cli.py search v2.16.0 "handleAuth" --repo my-app  # <200ms
 ```
 
 ---
@@ -175,13 +213,17 @@ The system sits between your AI Agent and your Git Repositories, acting as a hig
 
 ## Use Cases
 
-- **Autonomous Test Generation** — Agents generate Playwright/Cypress scripts that pass on the first run.
+- **Code Exploration** — "Find all API endpoints in v2.5" or "How does authentication work in this version?"
 
-- **Self-Healing CI Pipelines** — If a selector changes in a new version, the agent queries the Hub to find the new one automatically.
+- **Documentation Assistants** — Chatbots answer questions about any version by reading the actual code.
 
-- **Documentation Assistants** — Chatbots can answer questions about legacy versions by "reading" the old code instantly.
+- **Version Comparison** — "What changed between v3 and v4?" — search both versions instantly.
 
-- **Version Compatibility Checks** — Verify feature support before generating tests to avoid false failures.
+- **Support Tools** — Look up code in the exact version a customer is running.
+
+- **Test Automation** — Find exact Playwright/Cypress selectors, verify features exist before testing.
+
+- **Migration Helpers** — Understand legacy code structure when planning upgrades.
 
 ---
 

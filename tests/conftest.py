@@ -400,10 +400,10 @@ def mock_mcp_server(
     original_repos_dir = mcp_module.REPOS_DIR
     mcp_module.REPOS_DIR = mock_repos_dir
 
-    # Reinitialize BOM with test matrix
+    # Reinitialize BOM with test matrix (lazy init pattern)
     from src.bom import BOM
-    original_bom = mcp_module.bom
-    mcp_module.bom = BOM(matrix_path=temp_matrix_file)
+    original_bom = mcp_module._bom
+    mcp_module._bom = BOM(matrix_path=temp_matrix_file)
 
     # Clear lens cache
     mcp_module._lenses = {}
@@ -413,7 +413,7 @@ def mock_mcp_server(
     finally:
         # Restore original state
         mcp_module.REPOS_DIR = original_repos_dir
-        mcp_module.bom = original_bom
+        mcp_module._bom = original_bom
         mcp_module._lenses = {}
 
         if original_env:

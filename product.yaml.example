@@ -1,0 +1,116 @@
+# =============================================================================
+# PRODUCT KNOWLEDGE HUB CONFIGURATION
+# =============================================================================
+#
+# Copy this file to product.yaml and customize for your product:
+#   cp product.yaml.example product.yaml
+#
+# Or use the interactive wizard:
+#   ./setup.sh      (Unix)
+#   setup.bat       (Windows)
+#
+# To validate your configuration:
+#   uv run cli.py validate product.yaml
+# =============================================================================
+
+name: "MyProduct"
+description: "Knowledge Hub configuration for MyProduct"
+
+# =============================================================================
+# REPOSITORIES
+# =============================================================================
+# Define the git repositories that make up your product.
+# At least one repository must have is_primary_operator: true
+# (this is where version tags are read from).
+
+repositories:
+  # Single repository example:
+  my-app:
+    url: "https://github.com/your-org/your-repo.git"  # <-- CHANGE THIS
+    description: "Main application repository"
+    is_primary_operator: true
+
+  # Multiple repositories example (uncomment if needed):
+  # frontend:
+  #   url: "https://github.com/your-org/frontend.git"
+  #   description: "Frontend UI"
+  #   is_primary_operator: true
+  #   aliases: ["ui", "web"]
+  #
+  # backend:
+  #   url: "https://github.com/your-org/backend.git"
+  #   description: "Backend API"
+  #   aliases: ["api", "server"]
+  #
+  # docs:
+  #   url: "https://github.com/your-org/docs.git"
+  #   description: "Documentation"
+
+# =============================================================================
+# VERSION CONFIGURATION
+# =============================================================================
+# How to find and parse version tags.
+
+version_config:
+  # Tag patterns to scan (supports glob patterns)
+  tag_prefixes:
+    - "v*"          # Matches v1.0.0, v2.5.1, etc.
+    # - "release-*"  # Matches release-1.0, release-2.0, etc.
+
+  # Map component directories to repository names
+  # (used when primary operator embeds component versions)
+  components: {}
+  # Example for K8s operator pattern:
+  # components:
+  #   dashboard: "frontend"
+  #   api: "backend"
+
+# =============================================================================
+# OPTIONAL: FEATURE DETECTION
+# =============================================================================
+# Define patterns to detect if a feature exists in a version.
+# Used by check_capability() to prevent testing non-existent features.
+
+# feature_heuristics:
+#   dark_mode:
+#     repo: "my-app"
+#     pattern: "ThemeContext|DarkModeProvider"
+#     description: "Dark mode theme support"
+#
+#   api_v2:
+#     repo: "my-app"
+#     pattern: "/api/v2/"
+#     description: "API version 2 endpoints"
+
+# =============================================================================
+# OPTIONAL: UI ELEMENT SEARCH
+# =============================================================================
+# Configuration for locate_ui_element() tool.
+
+# ui_search:
+#   default_repo: "my-app"
+#   search_paths:
+#     - "src/components"
+#     - "src/pages"
+#   selector_patterns:
+#     - 'data-testid[="{].*'
+#     - 'aria-label[="{].*'
+#     - 'id[="{].*'
+
+# =============================================================================
+# OPTIONAL: BACKEND API SEARCH
+# =============================================================================
+# Configuration for verify_backend() tool.
+
+# backend_search:
+#   route_patterns:
+#     typescript: "(app|router)\\.(get|post|put|delete|patch)"
+#     python: "@app\\.(get|post|put|delete)|@router\\."
+#     go: "r\\.(GET|POST|PUT|DELETE)"
+#   type_patterns:
+#     typescript: "(interface|type)\\s+\\w+"
+#     go: "type\\s+\\w+\\s+struct"
+#   search_paths:
+#     my-app:
+#       routes: "src/api"
+#       types: "src/types"

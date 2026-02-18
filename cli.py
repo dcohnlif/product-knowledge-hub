@@ -20,25 +20,17 @@ Environment:
 """
 
 import subprocess
+import sys
 import json
 from pathlib import Path
+from typing import Optional
 
 import click
 
+from src.utils import get_product_name, version_sort_key
+from src.constants import MAX_CLI_RESULTS
+
 PROJECT_ROOT = Path(__file__).parent
-
-
-def _get_product_name() -> str:
-    """Get the product name from configuration."""
-    try:
-        from src.config import get_config, ConfigError
-        return get_config().name
-    except ConfigError:
-        # Config not available, use generic name
-        return "Product"
-    except ImportError:
-        # Module not available (shouldn't happen normally)
-        return "Product"
 
 
 @click.group()
@@ -48,20 +40,20 @@ def cli():
 
 
 @cli.command()
-def setup():
+def setup() -> None:
     """Clone all repositories and generate version matrix.
 
     This is the first command to run after cloning the project.
     It clones all product repositories and generates the BOM.
     """
-    product_name = _get_product_name()
+    product_name = get_product_name()
     click.echo(f"Setting up {product_name} Knowledge Hub...\n")
 
     # Clone/fetch repositories
     click.echo("Step 1: Setting up repositories...")
     setup_script = PROJECT_ROOT / "scripts" / "setup_repos.py"
     result = subprocess.run(
-        ["python3", str(setup_script)],
+        [sys.executable, str(setup_script)],
         cwd=PROJECT_ROOT,
     )
     if result.returncode != 0:
@@ -74,7 +66,7 @@ def setup():
     click.echo("Step 2: Generating version matrix...")
     matrix_script = PROJECT_ROOT / "scripts" / "generate_matrix.py"
     result = subprocess.run(
-        ["python3", str(matrix_script)],
+        [sys.executable, str(matrix_script)],
         cwd=PROJECT_ROOT,
     )
     if result.returncode != 0:
@@ -86,7 +78,7 @@ def setup():
 
 
 @cli.command()
-def update():
+def update() -> None:
     """Fetch latest from all repositories.
 
     Run this periodically to get new product versions and tags.
@@ -110,7 +102,7 @@ def update():
 
 
 @cli.command()
-def versions():
+def versions() -> None:
     """List available product versions.
 
     Shows all versions in the version matrix with their component tags.
@@ -128,16 +120,10 @@ def versions():
         click.echo("No versions found in matrix.", err=True)
         return
 
-    product_name = _get_product_name()
+    product_name = get_product_name()
     click.echo(f"Available {product_name} versions ({len(matrix)} total):\n")
 
-    # Sort versions
-    def version_key(v):
-        import re
-        nums = re.findall(r'\d+', v)
-        return [int(n) for n in nums] if nums else [0]
-
-    for version in sorted(matrix.keys(), key=version_key):
+    for version in sorted(matrix.keys(), key=version_sort_key):
         components = matrix[version]
         click.echo(f"{version}:")
         for comp, tag in components.items():
@@ -194,11 +180,11 @@ def search(version: str, pattern: str, repo: str | None, path: str, ignore_case:
     click.echo(f"Searching {repo} @ {tag} for '{pattern}'...")
     click.echo(f"Found {len(matches)} matches:\n")
 
-    for m in matches[:30]:  # Limit output
+    for m in matches[:MAX_CLI_RESULTS]:
         click.echo(f"{m.file}:{m.line}: {m.content}")
 
-    if len(matches) > 30:
-        click.echo(f"\n... and {len(matches) - 30} more matches")
+    if len(matches) > MAX_CLI_RESULTS:
+        click.echo(f"\n... and {len(matches) - MAX_CLI_RESULTS} more matches")
 
 
 @cli.command("read")
@@ -245,28 +231,28 @@ def read_file(version: str, file_path: str, repo: str | None, start: int, end: i
 
 
 @cli.command()
-def serve():
+def serve() -> None:
     """Start the MCP server.
 
     This starts the server in stdio mode for local sidecar deployment.
     """
-    product_name = _get_product_name()
+    product_name = get_product_name()
     click.echo(f"Starting {product_name} Knowledge Hub MCP server...")
     subprocess.run(
-        ["python3", "-m", "src.mcp_server"],
+        [sys.executable, "-m", "src.mcp_server"],
         cwd=PROJECT_ROOT,
     )
 
 
 @cli.command()
-def status():
+def status() -> None:
     """Show knowledge hub status.
 
     Displays information about loaded versions, repository state, and configuration.
     """
     from src.bom import BOM
 
-    product_name = _get_product_name()
+    product_name = get_product_name()
     click.echo(f"{product_name} Knowledge Hub Status\n")
 
     # Show configuration
@@ -317,7 +303,7 @@ def status():
 
 
 @cli.command()
-def config():
+def config() -> None:
     """Show current product configuration.
 
     Displays the loaded product.yaml configuration.
@@ -358,7 +344,7 @@ def config():
 
 @cli.command()
 @click.argument("config_path", type=click.Path(exists=True))
-def validate(config_path: str):
+def validate(config_path: str) -> None:
     """Validate a product.yaml configuration file.
 
     Example: uv run cli.py validate /path/to/product.yaml

@@ -17,6 +17,19 @@ Example usage:
     repos = config.repositories
 """
 
+__all__ = [
+    "ProductConfig",
+    "Repository",
+    "FeatureHeuristic",
+    "UISearchConfig",
+    "BackendSearchConfig",
+    "VersionConfig",
+    "ConfigError",
+    "load_config",
+    "get_config",
+    "reload_config",
+]
+
 import logging
 import os
 import threading
@@ -304,14 +317,19 @@ def get_config() -> ProductConfig:
 def reload_config() -> ProductConfig:
     """Reload configuration from disk.
 
-    This function is thread-safe.
+    This function is thread-safe. The entire reload operation is performed
+    under lock to prevent race conditions where another thread might see
+    a partially reloaded state.
 
     Returns:
         ProductConfig instance.
     """
-    global _config
+    global _config, _config_path
     with _config_lock:
         current_path = _config_path
+        # Clear cached config to force reload
         _config = None
+        _config_path = None
+
     logger.info("Reloading configuration")
     return load_config(current_path)

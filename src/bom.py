@@ -15,6 +15,12 @@ Example:
     >>> print(tag)  # "v2.15.0"
 """
 
+__all__ = [
+    "BOM",
+    "BOMError",
+    "VersionInfo",
+]
+
 import json
 import logging
 import re
@@ -22,6 +28,8 @@ from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
+
+from .constants import BOM_CACHE_SIZE
 
 logger = logging.getLogger(__name__)
 
@@ -117,7 +125,7 @@ class BOM:
         # Clear cached results
         self.get_version.cache_clear()
 
-    @lru_cache(maxsize=128)
+    @lru_cache(maxsize=BOM_CACHE_SIZE)
     def get_version(self, version: str) -> VersionInfo | None:
         """Get component versions for a product version.
 

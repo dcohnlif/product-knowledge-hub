@@ -15,13 +15,13 @@ import logging
 import subprocess
 import sys
 from pathlib import Path
-from urllib.parse import urlparse
 
 # Add project root to path for imports
 PROJECT_ROOT = Path(__file__).parent.parent
 sys.path.insert(0, str(PROJECT_ROOT))
 
 from src.config import load_config, ConfigError
+from src.utils import validate_git_url, is_placeholder_url
 
 # Configure logging for script
 logging.basicConfig(
@@ -32,44 +32,39 @@ logger = logging.getLogger(__name__)
 
 REPOS_DIR = PROJECT_ROOT / "repos"
 
-# Allowed URL schemes for git repositories
-ALLOWED_URL_SCHEMES = ('https', 'http', 'git', 'ssh', '')
 
+def print_configuration_help():
+    """Print helpful instructions for configuring product.yaml."""
+    print("\n" + "=" * 70)
+    print("CONFIGURATION REQUIRED")
+    print("=" * 70)
+    print("""
+The product.yaml file contains placeholder URLs that need to be updated.
 
-def validate_git_url(url: str) -> bool:
-    """Validate a git repository URL.
+Edit 'product.yaml' and replace the placeholder URL with your repository:
 
-    Checks that the URL uses an allowed scheme and has a valid structure.
-    Empty scheme allows for scp-style URLs (git@github.com:user/repo.git).
+  Single repository example:
 
-    Args:
-        url: The repository URL to validate.
+    name: "MyProject"
+    repositories:
+      my-app:
+        url: "https://github.com/YOUR-ORG/YOUR-REPO.git"  # <-- Change this!
+        is_primary_operator: true
+    version_config:
+      tag_prefixes: ["v*"]
 
-    Returns:
-        True if the URL is valid, False otherwise.
-    """
-    if not url or not isinstance(url, str):
-        return False
+  Multiple repositories example:
 
-    try:
-        parsed = urlparse(url)
+    repositories:
+      frontend:
+        url: "https://github.com/myorg/frontend.git"
+        is_primary_operator: true   # Pick ONE repo for version tags
+      backend:
+        url: "https://github.com/myorg/backend.git"
 
-        # Check scheme is allowed
-        if parsed.scheme not in ALLOWED_URL_SCHEMES:
-            return False
-
-        # For URLs with schemes, require netloc
-        if parsed.scheme and not parsed.netloc:
-            return False
-
-        # For scp-style URLs (empty scheme), check for @ and : pattern
-        if not parsed.scheme:
-            if '@' not in url or ':' not in url:
-                return False
-
-        return True
-    except Exception:
-        return False
+Tip: Run 'uv run cli.py validate product.yaml' to check your configuration.
+""")
+    print("=" * 70)
 
 
 def setup_repos():
@@ -100,6 +95,12 @@ def setup_repos():
                 check=True
             )
         else:
+            # Check for placeholder URLs first
+            if is_placeholder_url(repo.url):
+                print(f"Error: Repository '{name}' has a placeholder URL: {repo.url}")
+                print_configuration_help()
+                sys.exit(1)
+
             # Validate URL before cloning
             if not validate_git_url(repo.url):
                 print(f"Error: Invalid repository URL for {name}: {repo.url}")
@@ -107,10 +108,33 @@ def setup_repos():
                 sys.exit(1)
 
             print(f"Cloning {name} ({repo.description})...")
-            subprocess.run(
-                ["git", "clone", repo.url, str(repo_path)],
-                check=True
-            )
+            try:
+                subprocess.run(
+                    ["git", "clone", repo.url, str(repo_path)],
+                    check=True,
+                    capture_output=True,
+                    text=True
+                )
+            except subprocess.CalledProcessError as e:
+                print(f"\nError: Failed to clone repository '{name}'")
+                print(f"  URL: {repo.url}")
+                if e.stderr:
+                    # Extract the key error message
+                    stderr_lines = e.stderr.strip().split('\n')
+                    for line in stderr_lines:
+                        if 'fatal:' in line or 'error:' in line:
+                            print(f"  Git: {line.strip()}")
+                            break
+                    else:
+                        print(f"  Git: {stderr_lines[-1].strip()}")
+
+                print("\nPossible causes:")
+                print("  - The repository URL is incorrect")
+                print("  - The repository does not exist or is private")
+                print("  - You don't have access to the repository")
+                print("  - Network connectivity issues")
+                print("\nPlease verify the URL in product.yaml and try again.")
+                sys.exit(1)
 
     print(f"\nAll repositories ready in {REPOS_DIR}")
     print(f"Repositories configured: {', '.join(config.repositories.keys())}")

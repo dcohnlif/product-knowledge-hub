@@ -36,6 +36,8 @@ env/
 # Project specific
 repos/                  # Cloned repositories (large, regeneratable)
 config/version_matrix.json  # Generated BOM (regeneratable)
+product.yaml            # User-specific configuration (use product.yaml.example as template)
+product.yaml.orig       # Backup files
 
 # Logs
 *.log

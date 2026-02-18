@@ -78,7 +78,9 @@ class TestServerHelpers:
 
     def test_get_product_name(self, mock_mcp_server):
         """Should get product name from config."""
-        name = mock_mcp_server._get_product_name()
+        # get_product_name is now imported from src.utils
+        from src.utils import get_product_name
+        name = get_product_name()
 
         assert name == "TestProduct"
 
@@ -503,14 +505,15 @@ class TestErrorRecovery:
         import src.mcp_server as mcp
         from src.bom import BOM
 
-        original_bom = mcp.bom
-        mcp.bom = BOM(matrix_path=temp_dir / "nonexistent.json")
+        # Use _bom (lazy init pattern)
+        original_bom = mcp._bom
+        mcp._bom = BOM(matrix_path=temp_dir / "nonexistent.json")
 
         try:
             result = await mcp.handle_list_versions()
             assert "not loaded" in result[0].text
         finally:
-            mcp.bom = original_bom
+            mcp._bom = original_bom
 
     async def test_partial_data(self, mock_mcp_server):
         """Should handle partial/incomplete data."""
